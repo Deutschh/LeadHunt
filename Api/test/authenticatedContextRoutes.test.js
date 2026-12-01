@@ -407,9 +407,11 @@ test("GET /me retorna contrato mínimo e rotas públicas não exigem Bearer", as
     assert.equal(response.status, 200);
     const body = await response.json();
     assert.deepEqual(body, {
-      user: { name: "Maria Silva", email: "maria@example.com" },
-      membership: { role: "owner" },
+      user: { id: "7", name: "Maria Silva", email: "maria@example.com" },
+      membership: { userId: "7", workspaceId: "11", role: "owner" },
+      session: { id: null, authVersion: 2 },
       workspace: {
+        id: "11",
         name: "Maria Silva",
         accountStatus: "pending",
         isActive: false,
@@ -421,8 +423,6 @@ test("GET /me retorna contrato mínimo e rotas públicas não exigem Bearer", as
     });
     const serialized = JSON.stringify(body);
     for (const forbidden of [
-      "userId",
-      "workspaceId",
       "password_hash",
       "auth_version",
       "account_status",

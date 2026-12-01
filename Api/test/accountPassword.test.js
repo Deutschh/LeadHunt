@@ -13,6 +13,10 @@ const {
 function createTransactionalFixture({ failOperation } = {}) {
   const state = {
     user: { id: "7", password_hash: "hash:senha atual segura", auth_version: 3 },
+    resetTokens: [
+      {user_id:"7",consumed_at:null,invalidated_at:null},
+      {user_id:"8",consumed_at:null,invalidated_at:null},
+    ],
     refreshTokens: [
       { id: 1, user_id: "7", revoked_at: null, revocation_reason: null },
       { id: 2, user_id: "7", revoked_at: null, revocation_reason: null },
@@ -71,6 +75,10 @@ function createTransactionalFixture({ failOperation } = {}) {
           token.revocation_reason = "password_change";
         }
         return result(revoked.map((token) => ({ id: token.id })));
+      }
+      if(operation==='invalidate-reset-tokens'){
+        for(const token of state.resetTokens)if(token.user_id===params[0]&&token.consumed_at===null&&token.invalidated_at===null)token.invalidated_at=new Date();
+        return result();
       }
       throw new Error(`SQL inesperado: ${sql}`);
     },
@@ -132,9 +140,12 @@ test("troca incrementa auth_version e revoga todas as sessões atomicamente", as
     "lock-refresh-tokens",
     "update-password-and-version",
     "revoke-refresh-tokens",
+    "invalidate-reset-tokens",
     "COMMIT",
   ]);
   assert.equal(fixture.client.releaseCalled, true);
+  assert.notEqual(fixture.state.resetTokens[0].invalidated_at,null);
+  assert.equal(fixture.state.resetTokens[1].invalidated_at,null);
 });
 
 test("senha atual errada não escreve e falha de revogação desfaz update", async () => {
@@ -163,6 +174,12 @@ test("senha atual errada não escreve e falha de revogação desfaz update", asy
   assert.equal(failure.state.user.auth_version, 3);
   assert.equal(failure.state.refreshTokens.every((token) => token.revoked_at === null), true);
   assert.equal(failure.client.releaseCalled, true);
+});
+
+test('falha ao invalidar recovery reverte senha, versão e refresh',async()=>{
+  const fixture=createTransactionalFixture({failOperation:'invalidate-reset-tokens'}),before=structuredClone(fixture.state);
+  await assert.rejects(createAccountPasswordService(fixture).changePassword({userId:'7',currentPassword:'senha atual segura',newPassword:'nova senha bem segura'}));
+  assert.deepEqual(fixture.state,before);assert.equal(fixture.order.at(-1),'ROLLBACK');
 });
 
 test("rota usa somente o ator autenticado e retorna contrato sanitizado", async () => {

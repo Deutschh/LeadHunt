@@ -17,7 +17,7 @@ function result(rows = []) {
 }
 
 function createFixture({ users, refreshTokens = [], failOperation = null }) {
-  const state = { users, refreshTokens };
+  const state = { users, refreshTokens,resetTokens:[{user_id:'7',consumed_at:null,invalidated_at:null},{user_id:'8',consumed_at:null,invalidated_at:null}] };
   let snapshot = null;
   const order = [];
   const client = {
@@ -36,6 +36,7 @@ function createFixture({ users, refreshTokens = [], failOperation = null }) {
       if (sql === "ROLLBACK") {
         state.users = snapshot.users;
         state.refreshTokens = snapshot.refreshTokens;
+        state.resetTokens = snapshot.resetTokens;
         order.push("ROLLBACK");
         return result();
       }
@@ -79,6 +80,10 @@ function createFixture({ users, refreshTokens = [], failOperation = null }) {
           token.revocation_reason = "password_reset";
         }
         return result(revoked.map((token) => ({ id: token.id })));
+      }
+      if(operation==='maintenance-invalidate-reset-tokens'){
+        for(const token of state.resetTokens)if(token.user_id===params[0]&&token.consumed_at===null&&token.invalidated_at===null)token.invalidated_at=new Date();
+        return result();
       }
       throw new Error(`SQL inesperado: ${sql}`);
     },
@@ -168,6 +173,8 @@ test("reset local troca somente credencial/versão e revoga refresh ativo", asyn
     "logout",
   );
   assert.deepEqual(outcome, { authVersion: 6, revokedRefreshTokens: 1 });
+  assert.notEqual(fixture.state.resetTokens[0].invalidated_at,null);
+  assert.equal(fixture.state.resetTokens[1].invalidated_at,null);
   assert.equal(fixture.client.released, true);
   assert.deepEqual(fixture.order, [
     "BEGIN",
@@ -175,6 +182,7 @@ test("reset local troca somente credencial/versão e revoga refresh ativo", asyn
     "maintenance-lock-refresh-tokens",
     "maintenance-update-password-and-version",
     "maintenance-revoke-refresh-tokens",
+    "maintenance-invalidate-reset-tokens",
     "COMMIT",
   ]);
 });
@@ -256,6 +264,13 @@ test("falha de revogação reverte senha e auth_version", async () => {
   );
   assert.equal(fixture.state.refreshTokens[0].revoked_at, null);
   assert.equal(fixture.order.at(-1), "ROLLBACK");
+});
+
+test('falha na invalidação de recovery administrativo reverte todas as credenciais',async()=>{
+  const {fixture}=await baseFixture(),before=structuredClone(fixture.state),query=fixture.client.query.bind(fixture.client);
+  fixture.client.query=(sql,params)=>sql.includes('maintenance-invalidate-reset-tokens')?Promise.reject(new Error('invalidation failure')):query(sql,params);
+  await assert.rejects(createAccountPasswordService({db:fixture.db,cryptoService:passwordCryptoService}).resetPasswordByEmail({email:'admin@example.com',newPassword:'senha administrativa nova'}));
+  assert.deepEqual(fixture.state,before);assert.equal(fixture.order.at(-1),'ROLLBACK');
 });
 
 test("CLI exige e-mail explícito e nunca escreve senha, hash ou URL", async () => {

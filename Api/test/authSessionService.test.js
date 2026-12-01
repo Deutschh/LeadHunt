@@ -170,6 +170,8 @@ test("refresh rotaciona, preserva expiração absoluta e mantém um ativo por fa
   assert.equal(original.replaced_by_token_id, successor.id);
   assert.equal(successor.revoked_at, null);
   assert.equal(successor.family_id, original.family_id);
+  assert.match(fixture.issuedAccessTokens[0].sessionId,/^[A-Za-z0-9_-]{43}$/);
+  assert.equal(fixture.issuedAccessTokens[1].sessionId,fixture.issuedAccessTokens[0].sessionId);
   assert.equal(successor.auth_version_at_issue, 2);
   assert.equal(successor.expires_at.getTime(), originalExpiry);
   assert.equal(
@@ -177,6 +179,12 @@ test("refresh rotaciona, preserva expiração absoluta e mantém um ativo por fa
       .length,
     1,
   );
+});
+
+test('novo login do mesmo usuário tem outra geração autoritativa',async()=>{
+  const fixture=createFixture();
+  for(let i=0;i<2;i++) await fixture.service.login({email:'maria@example.com',password:'correct password'});
+  assert.notEqual(fixture.issuedAccessTokens[0].sessionId,fixture.issuedAccessTokens[1].sessionId);
 });
 
 test("colisão concorrente não emite credenciais nem revoga o successor legítimo", async () => {

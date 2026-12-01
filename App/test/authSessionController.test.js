@@ -23,9 +23,11 @@ function session(accessToken, expiresIn = 900) {
 
 function identity(overrides = {}) {
   return {
-    user: { name: "Maria Silva", email: "maria@example.com", ignored: true },
-    membership: { role: "owner", ignored: true },
+    user: { id: "1", name: "Maria Silva", email: "maria@example.com", ignored: true },
+    membership: { userId: "1", workspaceId: "1", role: "owner", ignored: true },
+    session: { id: "s".repeat(43), authVersion: 0 },
     workspace: {
+      id: "1",
       name: "Maria Silva",
       accountStatus: "pending",
       isActive: true,
@@ -43,7 +45,7 @@ function identity(overrides = {}) {
 function identityFor(name, email = "maria@example.com", workspace = {}) {
   return {
     ...identity(workspace),
-    user: { name, email },
+    user: { id: "1", name, email },
   };
 }
 
@@ -67,6 +69,56 @@ function createClient(overrides = {}) {
   };
 }
 
+test('request pendente nunca é repetido sob outro usuário, workspace, vínculo ou geração de sessão',async t=>{
+  const mutations={
+    user: original=>({...original,user:{...original.user,id:'2',email:'b@example.test'},membership:{...original.membership,userId:'2'}}),
+    workspace: original=>({...original,workspace:{...original.workspace,id:'2'},membership:{...original.membership,workspaceId:'2'}}),
+    membership: original=>({...original,membership:{...original.membership,role:'member'}}),
+    session: original=>({...original,session:{...original.session,id:'b'.repeat(43)}}),
+    authVersion: original=>({...original,session:{...original.session,authVersion:1}}),
+  };
+  for(const [name,change] of Object.entries(mutations)) await t.test(name,async()=>{
+    const pending=deferred(),late=deferred(),sent=[];
+    let cookie='A';
+    const original=identity(),current=change(original);
+    const controller=createAuthSessionController({client:createClient({
+      refresh:async()=>session(cookie),
+      me:async token=>token==='A'?original:current,
+      request:async(path,options)=>{sent.push({path,token:options.accessToken});if(path==='/write')return pending.promise;if(path==='/late')return late.promise;return {ok:true};},
+    })});
+    await controller.start();const generation=controller.getSnapshot().sessionVersion;
+    const write=controller.apiRequest('/write',{method:'POST',data:{name:'From A'}});
+    const lateResponse=controller.apiRequest('/late');
+    const writeCheck=assert.rejects(write,{code:'STALE_AUTH_OPERATION'});
+    const lateCheck=assert.rejects(lateResponse,{code:'STALE_AUTH_OPERATION'});
+    cookie='B'; // Another tab replaces the shared cookie while A is pending.
+    pending.reject(httpError(401,'INVALID_ACCESS_TOKEN'));
+    await writeCheck;
+    late.resolve({privateData:'A'});await lateCheck;
+    assert.deepEqual(sent,[{path:'/write',token:'A'},{path:'/late',token:'A'}]);
+    assert.equal(controller.getSnapshot().status,'authenticated');
+    assert.ok(controller.getSnapshot().sessionVersion>generation);
+    assert.deepEqual(controller.getSnapshot().user,normalizeMeResponse(current).user);
+    assert.deepEqual(controller.getSnapshot().session,current.session);
+    // A fresh user action can use B; no old operation was replayed with B.
+    await controller.apiRequest('/new-action');assert.equal(sent.at(-1).token,'B');
+    controller.dispose();
+  });
+});
+
+test('refresh legítimo A→A confirma sujeito antes de repetir e mantém a geração/cache',async()=>{
+  let refreshes=0;const order=[];
+  const controller=createAuthSessionController({client:createClient({
+    refresh:async()=>session(++refreshes===1?'old':'rotated'),
+    me:async token=>{order.push(`me:${token}`);return identity();},
+    request:async(_path,{accessToken})=>{order.push(`request:${accessToken}`);if(accessToken==='old')throw httpError(401,'INVALID_ACCESS_TOKEN');return {ok:true};},
+  })});
+  await controller.start();const generation=controller.getSnapshot().sessionVersion;
+  assert.deepEqual(await controller.apiRequest('/write',{method:'POST'}),{ok:true});
+  assert.deepEqual(order,['me:old','request:old','me:rotated','request:rotated']);
+  assert.equal(controller.getSnapshot().sessionVersion,generation);controller.dispose();
+});
+
 test("contrato de sessão aceita expiresIn positivo diferente de 600", () => {
   assert.deepEqual(normalizeSessionResponse(session("token", 321)), {
     accessToken: "token",
@@ -84,9 +136,11 @@ test("contrato de sessão aceita expiresIn positivo diferente de 600", () => {
 
 test("/me é normalizado sem extras e valida enums, boolean e limites", () => {
   assert.deepEqual(normalizeMeResponse(identity()), {
-    user: { name: "Maria Silva", email: "maria@example.com" },
-    membership: { role: "owner" },
+    user: { id: "1", name: "Maria Silva", email: "maria@example.com" },
+    membership: { userId: "1", workspaceId: "1", role: "owner" },
+    session: { id: "s".repeat(43), authVersion: 0 },
     workspace: {
+      id: "1",
       name: "Maria Silva",
       accountStatus: "pending",
       isActive: true,
@@ -393,7 +447,7 @@ test("403 comercial no retry após refresh também reconcilia sem novo retry", a
 
   assert.equal(refreshCalls, 2);
   assert.equal(operationCalls, 2);
-  assert.equal(meCalls, 2);
+  assert.equal(meCalls, 3); // bootstrap, renewed subject, operational reconciliation
   assert.equal(controller.getSnapshot().status, "authenticated");
   assert.equal(
     controller.getSnapshot().workspace.accountStatus,
@@ -507,7 +561,7 @@ test("reconciliação ignora /me de token antigo e relê com a revisão atual", 
   await assert.rejects(blocked);
 
   assert.equal(refreshCalls, 2);
-  assert.equal(meCalls, 3);
+  assert.equal(meCalls, 4); // renewal also validates its authoritative subject
   assert.equal(
     controller.getSnapshot().workspace.accountStatus,
     "suspended",
@@ -735,7 +789,7 @@ test("reloadMe repete uma vez quando refresh normal descarta a primeira resposta
   assert.equal(reloaded.user.name, "Maria Atualizada");
   assert.equal(controller.getSnapshot().user.name, "Maria Atualizada");
   assert.equal(controller.getSnapshot().sessionVersion, sessionVersion);
-  assert.equal(meCalls, 3);
+  assert.equal(meCalls, 4); // stale read, renewed subject, current read
 });
 
 test("reloadMe mantém um único refresh quando a segunda leitura também retorna 401", async () => {

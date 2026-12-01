@@ -128,7 +128,7 @@ const {
 const { createJobService } = require('./services/jobService');
 const { createRuntimeRepository } = require('./repositories/runtimeRepository');
 const { attachRuntimeSocketServer } = require('./socket/runtimeSocketServer');
-const { createJobWebRouter, createAgentJobRouter } = require('./routes/jobRoutes');
+const { createJobWebRouter, createAgentJobRouter, createAgentRuntimeRouter, createAgentBodyParser } = require('./routes/jobRoutes');
 const { createRequireDeviceContext } = require('./middleware/requireDeviceContext');
 
 const app = express();
@@ -148,6 +148,7 @@ app.use("/api/account", setAccountNoStore);
 const corsPolicy = createCorsPolicy(serverConfig.corsAllowedOrigins);
 app.use(corsPolicy.enforceOrigin);
 app.use(corsPolicy.middleware);
+app.use('/api/agent', createAgentBodyParser());
 app.use(express.json());
 app.use(jsonParseErrorHandler);
 
@@ -336,6 +337,10 @@ app.use('/api/jobs', createJobWebRouter({
   requireOperationalAccess,
 }));
 app.use('/api/agent/jobs', createAgentJobRouter({
+  service: jobService,
+  authenticate: createRequireDeviceContext({ runtime: runtimeRepository }),
+}));
+app.use('/api/agent', createAgentRuntimeRouter({
   service: jobService,
   authenticate: createRequireDeviceContext({ runtime: runtimeRepository }),
 }));

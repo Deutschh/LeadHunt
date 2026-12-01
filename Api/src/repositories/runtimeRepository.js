@@ -1,5 +1,6 @@
 const {createHash,randomUUID}=require('node:crypto');
 const P=require('../services/jobPolicy');
+const {assertLegacyWorkerAbsent}=require('../services/agentCutoverGuard');
 function digest(token) {
   if (typeof token!=='string' || !/^[A-Za-z0-9_-]{43}$/.test(token)) P.reject('INVALID_DEVICE',401);
   return createHash('sha256').update(token).digest();
@@ -10,6 +11,7 @@ function createRuntimeRepository({db}) {
     const row=(await db.query(`SELECT d.id,d.workspace_id,w.release_channel FROM public.devices d JOIN public.workspaces w ON w.id=d.workspace_id
       WHERE d.token_digest=$1 AND d.revoked_at IS NULL AND d.token_expires_at>clock_timestamp() AND w.is_active AND w.account_status='active'`,[credentialDigest])).rows[0];
     if (!row) P.reject('INVALID_DEVICE',401);
+    await assertLegacyWorkerAbsent({db,workspaceId:row.workspace_id});
     return {deviceId:row.id,workspaceId:row.workspace_id,releaseChannel:row.release_channel,credentialDigest};
   }
   async function authorized(client,ctx) {

@@ -20,11 +20,13 @@ function isValidSubject(value) {
 }
 
 function createAccessTokenService(config) {
-  function issue({ userId, authVersion }) {
+  function issue({ userId, authVersion, sessionId }) {
+    if (sessionId !== undefined && !/^[A-Za-z0-9_-]{43}$/.test(sessionId)) throw new InvalidAccessTokenError();
     return jwt.sign(
       {
         token_use: "access",
         ver: authVersion,
+        ...(sessionId === undefined ? {} : { sid: sessionId }),
       },
       config.jwtSecret,
       {
@@ -54,6 +56,7 @@ function createAccessTokenService(config) {
         !isValidSubject(decoded.payload.sub) ||
         !Number.isInteger(decoded.payload.ver) ||
         decoded.payload.ver < 0 ||
+        (decoded.payload.sid !== undefined && !/^[A-Za-z0-9_-]{43}$/.test(decoded.payload.sid)) ||
         !Number.isInteger(decoded.payload.iat) ||
         !Number.isInteger(decoded.payload.exp) ||
         decoded.payload.exp - decoded.payload.iat !==

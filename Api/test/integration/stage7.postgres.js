@@ -154,7 +154,7 @@ test('Stage 7 real PostgreSQL migrations, jobs, concurrency and recovery',async(
     // The same business identifier is legal in another workspace, but not twice here.
     await db.query("INSERT INTO leads(workspace_id,name,phone) VALUES(1,'fixture','same-fixture-phone'),(9001,'fixture','same-fixture-phone')");
     await assert.rejects(db.query("INSERT INTO leads(workspace_id,name,phone) VALUES(1,'fixture','same-fixture-phone')"),{code:'23505'});
-    // A removed result dependency must not leave an expired active lane forever.
+    // A removed dependency holds the lane closed until repair, preserving ACKs.
     const ephemeralSender=(await db.query("INSERT INTO sending_numbers(workspace_id,label,phone_number,status,is_active,health_status,daily_limit) VALUES(1,'ephemeral','fixture-ephemeral','active',true,'healthy',1000) RETURNING id")).rows[0];
     const resultLead=(await db.query("INSERT INTO leads(workspace_id,name,phone,status,is_verified,is_ai_ready,custom_message) VALUES(1,'fixture',$1,'pending',true,true,'result') RETURNING id",[randomUUID()])).rows[0];
     await ready();job=await service.create(ctx,{type:'send_message',payload:{leadId:resultLead.id,sendingNumberId:ephemeralSender.id,messageHash:P.fingerprint('result'),segmentCount:1},idempotencyKey:randomUUID()});
@@ -163,7 +163,12 @@ test('Stage 7 real PostgreSQL migrations, jobs, concurrency and recovery',async(
     await db.query('DELETE FROM sending_numbers WHERE workspace_id=1 AND id=$1',[ephemeralSender.id]);
     await db.query("UPDATE jobs SET leased_until=clock_timestamp()-interval '1 second' WHERE id=$1",[job.id]);await service.recover();
     assert.equal((await service.read(ctx,job.id)).last_error_code,'RESULT_RECONCILIATION_REQUIRED');
-    assert.equal((await service.read(ctx,job.id)).status,'failed');
+    assert.equal((await service.read(ctx,job.id)).status,'running');
+    await db.query("INSERT INTO sending_numbers(id,workspace_id,label,phone_number,status,is_active,health_status,daily_limit) VALUES($1,1,'ephemeral','fixture-ephemeral','active',true,'healthy',1000)",[ephemeralSender.id]);
+    await db.query("UPDATE jobs SET available_at=clock_timestamp()-interval '1 second' WHERE id=$1",[job.id]);
+    await Promise.all([service.recover(),service.recover()]);
+    assert.equal((await service.read(ctx,job.id)).status,'completed');
+    assert.equal((await db.query('SELECT sent_today FROM sending_numbers WHERE id=$1',[ephemeralSender.id])).rows[0].sent_today,1);
   });
   await t.test('Gate B: authenticated devices, real socket rooms, HTTP, stale presence and reconnect',async(t)=>{
     const runtime=createRuntimeRepository({db});

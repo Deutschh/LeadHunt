@@ -27,12 +27,20 @@ const INITIAL_STATE = Object.freeze({
   user: null,
   membership: null,
   workspace: null,
+  session: null,
   error: null,
   loginPending: false,
 });
 
 function isNonEmptyString(value) {
   return typeof value === "string" && value.trim().length > 0;
+}
+function isId(value) {
+  return typeof value === 'string' && /^[1-9]\d{0,18}$/.test(value) && BigInt(value) <= 9223372036854775807n;
+}
+function identityKey(identity) {
+  if (!identity.user || !identity.membership || !identity.workspace || !identity.session) return null;
+  return JSON.stringify([identity.user.id,identity.membership.userId,identity.membership.workspaceId,identity.membership.role,identity.workspace.id,identity.session.id,identity.session.authVersion]);
 }
 
 function protocolError(code) {
@@ -60,20 +68,30 @@ export function normalizeMeResponse(payload) {
     throw protocolError("INVALID_ME_RESPONSE");
   }
 
-  const { user, membership, workspace } = payload;
+  const { user, membership, workspace, session } = payload;
   if (
     !user ||
     typeof user !== "object" ||
     Array.isArray(user) ||
+    !isId(user.id) ||
     !isNonEmptyString(user.name) ||
     !isNonEmptyString(user.email) ||
     !membership ||
     typeof membership !== "object" ||
     Array.isArray(membership) ||
+    !isId(membership.userId) ||
+    !isId(membership.workspaceId) ||
+    membership.userId !== user.id ||
     !VALID_ROLES.has(membership.role) ||
     !workspace ||
     typeof workspace !== "object" ||
     Array.isArray(workspace) ||
+    !isId(workspace.id) ||
+    membership.workspaceId !== workspace.id ||
+    !session ||
+    typeof session.id !== 'string' ||
+    !/^[A-Za-z0-9_-]{43}$/.test(session.id) ||
+    !Number.isInteger(session.authVersion) || session.authVersion < 0 ||
     !isNonEmptyString(workspace.name) ||
     !VALID_ACCOUNT_STATUSES.has(workspace.accountStatus) ||
     typeof workspace.isActive !== "boolean" ||
@@ -89,9 +107,11 @@ export function normalizeMeResponse(payload) {
   }
 
   return Object.freeze({
-    user: Object.freeze({ name: user.name, email: user.email }),
-    membership: Object.freeze({ role: membership.role }),
+    user: Object.freeze({ id:user.id, name: user.name, email: user.email }),
+    membership: Object.freeze({ userId:membership.userId, workspaceId:membership.workspaceId, role: membership.role }),
+    session: Object.freeze({ id:session.id, authVersion:session.authVersion }),
     workspace: Object.freeze({
+      id:workspace.id,
       name: workspace.name,
       accountStatus: workspace.accountStatus,
       isActive: workspace.isActive,
@@ -259,6 +279,7 @@ export function createAuthSessionController({ client }) {
         user: null,
         membership: null,
         workspace: null,
+        session: null,
         error,
       },
       epoch,
@@ -270,6 +291,7 @@ export function createAuthSessionController({ client }) {
       user: state.user,
       membership: state.membership,
       workspace: state.workspace,
+      session: state.session,
     };
     clearAccessToken();
     return publish(
@@ -309,14 +331,25 @@ export function createAuthSessionController({ client }) {
     const promise = enqueueCookieMutation(epoch, () =>
       ownedRequest((signal) => client.refresh({ signal })),
     )
-      .then((payload) => {
+      .then(async (payload) => {
         if (!isCurrent(epoch)) {
           throw staleOperation();
         }
 
         const session = normalizeSessionResponse(payload);
+        const previousKey = identityKey(state);
+        let identity;
+        if (previousKey !== null) {
+          identity = normalizeMeResponse(await ownedRequest(signal => client.me(session.accessToken,{signal})));
+          if (!isCurrent(epoch)) throw staleOperation();
+          if (identityKey(identity) !== previousKey) {
+            replaceIdentity(epoch,identity,session.accessToken);
+            return Object.freeze({revision:tokenRevision,identity,sessionChanged:true});
+          }
+        }
         const revision = setAccessToken(session.accessToken);
-        return Object.freeze({ revision });
+        if (identity) publish({status:'authenticated',...identity,error:null},epoch);
+        return Object.freeze({ revision, ...(identity ? {identity} : {}) });
       })
       .catch((error) => {
         if (isCurrent(epoch)) {
@@ -350,6 +383,10 @@ export function createAuthSessionController({ client }) {
       }
 
       const identity = normalizeMeResponse(payload);
+      if (identityKey(state) !== null && identityKey(state) !== identityKey(identity)) {
+        replaceIdentity(epoch,identity,tokenAtStart);
+        return {stale:true,sessionChanged:true};
+      }
       publish(
         {
           status: "authenticated",
@@ -376,7 +413,7 @@ export function createAuthSessionController({ client }) {
       if (!isCurrent(epoch, refreshed.revision)) {
         return;
       }
-      await loadIdentity(epoch, refreshed.revision);
+      if (!refreshed.identity) await loadIdentity(epoch, refreshed.revision);
     } catch {
       // refreshAccessToken already publishes the sanitized final state.
     }
@@ -459,11 +496,22 @@ export function createAuthSessionController({ client }) {
         user: preserveIdentity ? state.user : null,
         membership: preserveIdentity ? state.membership : null,
         workspace: preserveIdentity ? state.workspace : null,
+        session: preserveIdentity ? state.session : null,
         error: null,
       },
       epoch,
     );
     return epoch;
+  }
+
+  function replaceIdentity(epoch, identity, token) {
+    if (!isCurrent(epoch)) throw staleOperation();
+    abortOwnedRequests();
+    authEpoch += 1;
+    advanceSessionVersion();
+    refreshFlight = null; bootstrapFlight = null; accountStateFlight = null;
+    setAccessToken(token);
+    publish({status:'authenticated',...identity,error:null},authEpoch);
   }
 
   function start() {
@@ -610,11 +658,18 @@ export function createAuthSessionController({ client }) {
     }
 
     const epoch = authEpoch;
+    const expectedSessionVersion = sessionVersion;
+    const expectedIdentity = identityKey(state);
     let revision = tokenRevision;
     let requestToken = accessToken;
 
-    const perform = () =>
-      ownedRequest(
+    const assertOperationCurrent = () => {
+      if (!isCurrent(epoch) || sessionVersion !== expectedSessionVersion || identityKey(state) !== expectedIdentity) throw staleOperation();
+    };
+
+    const perform = () => {
+      assertOperationCurrent();
+      return ownedRequest(
         (signal) =>
           client.request(path, {
             ...options,
@@ -623,14 +678,14 @@ export function createAuthSessionController({ client }) {
           }),
         options.signal,
       );
+    };
 
     try {
       const result = await perform();
-      if (!isCurrent(epoch)) {
-        throw staleOperation();
-      }
+      assertOperationCurrent();
       return result;
     } catch (error) {
+      assertOperationCurrent();
       if (await handleOperationalAccountStateError(error, epoch)) {
         throw error;
       }
@@ -653,15 +708,15 @@ export function createAuthSessionController({ client }) {
       if (!isCurrent(epoch, revision) || accessToken === null) {
         throw staleOperation();
       }
+      assertOperationCurrent();
       requestToken = accessToken;
 
       try {
         const result = await perform();
-        if (!isCurrent(epoch)) {
-          throw staleOperation();
-        }
+        assertOperationCurrent();
         return result;
       } catch (retryError) {
+        assertOperationCurrent();
         if (await handleOperationalAccountStateError(retryError, epoch)) {
           throw retryError;
         }

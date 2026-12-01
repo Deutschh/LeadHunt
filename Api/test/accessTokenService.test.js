@@ -69,3 +69,13 @@ test("validação rejeita kid incorreto e algoritmo diferente", () => {
   assert.throws(() => service.verify(wrongAlgorithm), InvalidAccessTokenError);
   assert.throws(() => service.verify(missingLifetime), InvalidAccessTokenError);
 });
+
+test('identidade da sessão é assinada e estritamente validada, sem invalidar JWT legado',()=>{
+  const service=createAccessTokenService(config);
+  assert.equal(service.verify(service.issue({userId:42,authVersion:3,sessionId:'s'.repeat(43)})).sid,'s'.repeat(43));
+  for(const sid of ['',null,123,'s'.repeat(42)]) {
+    assert.throws(()=>service.issue({userId:42,authVersion:3,sessionId:sid}),InvalidAccessTokenError);
+    const token=jwt.sign({token_use:'access',ver:3,sid},config.jwtSecret,{algorithm:'HS256',audience:config.jwtAudience,issuer:config.jwtIssuer,keyid:config.jwtKeyId,subject:'42',expiresIn:600});
+    assert.throws(()=>service.verify(token),InvalidAccessTokenError);
+  }
+});

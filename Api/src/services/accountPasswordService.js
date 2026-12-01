@@ -108,6 +108,18 @@ function createAccountPasswordService({ db, cryptoService }) {
         throw new Error("ACCOUNT_PASSWORD_REFRESH_REVOCATION_FAILED");
       }
 
+      // Issuance/consumption take this same user lock. Use wall-clock time:
+      // a token may have committed while this transaction waited for the lock.
+      await client.query(
+        `/* account-password:invalidate-reset-tokens */
+         UPDATE public.password_reset_tokens
+         SET invalidated_at = clock_timestamp()
+         WHERE user_id = $1
+           AND consumed_at IS NULL
+           AND invalidated_at IS NULL`,
+        [userId],
+      );
+
       await client.query("COMMIT");
     } catch (error) {
       try {
@@ -205,6 +217,16 @@ function createAccountPasswordService({ db, cryptoService }) {
       if (revoked.rowCount !== activeRefreshTokens.rowCount) {
         throw new Error("ACCOUNT_PASSWORD_MAINTENANCE_REFRESH_REVOCATION_FAILED");
       }
+
+      await client.query(
+        `/* account-password:maintenance-invalidate-reset-tokens */
+         UPDATE public.password_reset_tokens
+         SET invalidated_at = clock_timestamp()
+         WHERE user_id = $1
+           AND consumed_at IS NULL
+           AND invalidated_at IS NULL`,
+        [userId],
+      );
 
       await client.query("COMMIT");
       return Object.freeze({

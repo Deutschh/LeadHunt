@@ -14,6 +14,20 @@ function handler(operation,{logger=console}={}) {
   };
 }
 function noStore(_req,res,next) {res.set('Cache-Control','no-store');next();}
+function agentRateLimit(limit) {
+  return rateLimit({windowMs:60000,limit,standardHeaders:'draft-7',legacyHeaders:false,
+    handler:(_req,res)=>res.status(429).json({code:'RATE_LIMITED',error:'Aguarde antes de tentar novamente.'})});
+}
+function createAgentBodyParser() {
+  const router=express.Router();
+  router.use(express.json({limit:'32kb'}));
+  router.use((error,_req,res,next)=>{
+    if(error?.type==='entity.too.large')return res.status(413).json({code:'PAYLOAD_TOO_LARGE',error:'Payload excede o limite.'});
+    if(error?.type==='entity.parse.failed')return res.status(400).json({code:'INVALID_RUNTIME_INPUT',error:'JSON inválido.'});
+    next(error);
+  });
+  return router;
+}
 function createJobWebRouter({service,requireAuthenticatedContext,requireOperationalAccess,logger=console}) {
   if (typeof requireAuthenticatedContext!=='function' || typeof requireOperationalAccess!=='function') throw new TypeError('Jobs require authentication AND operational workspace gate');
   const router=express.Router();
@@ -31,12 +45,18 @@ function createJobWebRouter({service,requireAuthenticatedContext,requireOperatio
   }));
   return router;
 }
-function leaseView(job) {return job && {...jobSummary(job),payload:job.payload,attemptId:job.current_attempt_id,leasedUntil:job.leased_until};}
+function leaseView(job) {return job && {...jobSummary(job),payload:job.payload,attemptId:job.current_attempt_id,leasedUntil:job.leased_until,serverTime:job.runtime_now || job.updated_at};}
 function createAgentJobRouter({service,authenticate,logger=console,requestLimit=240}) {
   const router=express.Router();
   router.use(noStore,authenticate);
-  router.use(rateLimit({windowMs:60000,limit:requestLimit,standardHeaders:'draft-7',legacyHeaders:false}));
+  router.use(agentRateLimit(requestLimit));
   const wrap=(fn)=>handler(fn,{logger});
+  router.get('/:id',wrap(async(req,res)=>res.json(await service.agentRead(req.deviceContext,req.params.id,req.query))));
+  router.get('/:id/context',wrap(async(req,res)=>res.json(await service.agentRead(req.deviceContext,req.params.id,req.query,true))));
+  router.post('/:id/search-batches/:ordinal',wrap(async(req,res)=>{
+    if (!/^[0-7]$/.test(req.params.ordinal)) P.reject();
+    res.json(await service.searchBatch(req.deviceContext,req.params.id,Number(req.params.ordinal),req.body));
+  }));
   router.post('/claim',wrap(async(req,res)=>res.json({job:leaseView(await service.claim(req.deviceContext,req.body))})));
   for (const action of ['start','renew','complete','fail']) router.post(`/:id/${action}`,wrap(async(req,res)=>res.json({job:leaseView(await service.mutate(req.deviceContext,req.params.id,action,req.body))})));
   for (const action of ['begin','ack']) router.post(`/:id/effects/:ordinal/${action}`,wrap(async(req,res)=>{
@@ -45,4 +65,12 @@ function createAgentJobRouter({service,authenticate,logger=console,requestLimit=
   }));
   return router;
 }
-module.exports={handler,noStore,createJobWebRouter,createAgentJobRouter};
+function createAgentRuntimeRouter({service,authenticate,logger=console}) {
+  const router=express.Router();
+  router.use(noStore,authenticate,agentRateLimit(120));
+  router.get('/runtime',handler(async(req,res)=>{
+    P.exact(req.query,[]);res.json(await service.runtimeSnapshot(req.deviceContext));
+  },{logger}));
+  return router;
+}
+module.exports={handler,noStore,createJobWebRouter,createAgentJobRouter,createAgentRuntimeRouter,createAgentBodyParser};

@@ -1,4 +1,8 @@
 const REFRESH_TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
+const { createHash } = require('node:crypto');
+// Non-secret identity of a logical session. Rotation preserves it; login does
+// not. It grants no authority and never exposes the refresh credential.
+const sessionIdentity = familyId => createHash('sha256').update(familyId).digest('base64url');
 // A collision never returns credentials or changes the cookie. This bounded
 // window only avoids revoking the winner of concurrent browser requests.
 const REFRESH_COLLISION_WINDOW_MS = 3000;
@@ -213,6 +217,7 @@ function createAuthSessionService({
         accessToken: accessTokenService.issue({
           userId: user.id,
           authVersion: user.auth_version,
+          sessionId: sessionIdentity(refreshSession.familyId),
         }),
         refreshToken: refreshSession.token,
         refreshExpiresAt: inserted.expires_at,
@@ -366,6 +371,7 @@ function createAuthSessionService({
         accessToken: accessTokenService.issue({
           userId: row.user_id,
           authVersion: user.auth_version,
+          sessionId: sessionIdentity(successor.familyId),
         }),
         refreshToken: successor.token,
         refreshExpiresAt: inserted.expires_at,

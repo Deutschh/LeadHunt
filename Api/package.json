@@ -6,6 +6,9 @@
   "scripts": {
     "test": "node --test \"test/*.test.js\"",
     "test:stage7:postgres": "node --test test/integration/stage7.postgres.js",
+    "test:stage8:postgres": "node --test test/integration/stage8.postgres.js test/integration/stage8ReviewFixes.postgres.js test/integration/stage8P2.postgres.js",
+    "test:stage8:packaged": "node --test test/integration/stage8Packaged.postgres.js",
+    "smoke:stage8:installed": "node test/manual/stage8InstalledAgent.js",
     "maintenance:reset-password": "node scripts/maintenance/reset-user-password.js",
     "start": "node src/index.js",
     "dev": "nodemon src/index.js"

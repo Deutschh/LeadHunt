@@ -1,0 +1,30 @@
+{
+  "name": "leadhunt-agent",
+  "version": "0.1.2",
+  "private": true,
+  "type": "commonjs",
+  "main": "src/desktop/main.js",
+  "description": "LeadHunt Agent Windows API-only",
+  "author": "LeadHunt",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test \"test/*.test.js\"",
+    "check:security": "node scripts/security-scan.js",
+    "test:desktop": "node scripts/desktop-smoke.js",
+    "test:chrome": "node --test test/windows/browser.windows.js",
+    "build:win": "node scripts/build-win.js",
+    "check:installer": "node scripts/inspect-installer.js"
+  },
+  "dependencies": {
+    "puppeteer": "24.38.0",
+    "puppeteer-extra": "3.3.6",
+    "puppeteer-extra-plugin-stealth": "2.11.2",
+    "socket.io-client": "4.8.3"
+  },
+  "devDependencies": {
+    "electron": "45.2.1",
+    "electron-builder": "26.18.0"
+  }
+}

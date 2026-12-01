@@ -1,4 +1,5 @@
 import {
+  Fragment,
   createContext,
   useContext,
   useEffect,
@@ -43,7 +44,10 @@ export function AuthProvider({ children }) {
     [controller, snapshot, registrationAttempts],
   );
 
-  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+  // Public forms retain their local state during interactive authentication.
+  // Authenticated consumers still remount on every logical session change.
+  const consumerKey = snapshot.status === "authenticated" ? snapshot.sessionVersion : "public";
+  return <AuthContext.Provider value={value}><Fragment key={consumerKey}>{children}</Fragment></AuthContext.Provider>;
 }
 
 // React Fast Refresh accepts this stable hook alongside the provider components.

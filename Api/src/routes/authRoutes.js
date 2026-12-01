@@ -105,13 +105,17 @@ function createAuthRouter({
   router.get("/me", requireAuthenticatedContext, (req, res) => {
     return res.status(200).json({
       user: {
+        id: req.user.id,
         name: req.user.name,
         email: req.user.email,
       },
       membership: {
+        userId: req.membership.userId,
+        workspaceId: req.membership.workspaceId,
         role: req.membership.role,
       },
       workspace: {
+        id: req.workspace.id,
         name: req.workspace.name,
         accountStatus: req.workspace.accountStatus,
         isActive: req.workspace.isActive,
@@ -120,6 +124,7 @@ function createAuthRouter({
         minProfiles: req.workspace.minProfiles,
         maxProfiles: req.workspace.maxProfiles,
       },
+      session: req.authSession,
     });
   });
 

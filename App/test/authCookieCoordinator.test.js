@@ -12,7 +12,7 @@ function lockManager() {
     tail=next.catch(()=>{});return next;
   }};
 }
-const identity={user:{name:'Fixture',email:'user@example.test'},membership:{role:'owner'},workspace:{name:'Fixture',accountStatus:'pending',isActive:true,timezone:'America/Sao_Paulo',releaseChannel:'stable',minProfiles:2,maxProfiles:2}};
+const identity={user:{id:'1',name:'Fixture',email:'user@example.test'},membership:{userId:'1',workspaceId:'1',role:'owner'},session:{id:'s'.repeat(43),authVersion:0},workspace:{id:'1',name:'Fixture',accountStatus:'pending',isActive:true,timezone:'America/Sao_Paulo',releaseChannel:'stable',minProfiles:2,maxProfiles:2}};
 const session=accessToken=>({accessToken,tokenType:'Bearer',expiresIn:600});
 
 test('two independent tabs serialize refresh through a shared Web Lock and both authenticate',async()=>{

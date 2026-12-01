@@ -4,7 +4,16 @@ const os = require('node:os');
 const path = require('node:path');
 const net = require('node:net');
 const { execFileSync } = require('node:child_process');
-async function startLocalPostgres() {
+function postgresParent(parentDirectory) {
+  const temporary=path.resolve(os.tmpdir());
+  if (parentDirectory===undefined) return temporary;
+  const parent=path.resolve(parentDirectory);
+  if (path.dirname(parent)!==temporary || !path.basename(parent).startsWith('leadhunt-stage8-') ||
+      fs.lstatSync(parent).isSymbolicLink() || fs.realpathSync(parent).toLowerCase()!==path.join(fs.realpathSync(temporary),path.basename(parent)).toLowerCase()) throw new Error('Unsafe disposable cluster parent');
+  return parent;
+}
+async function startLocalPostgres({parentDirectory}={}) {
+  const parent=postgresParent(parentDirectory);
   const bin = process.env.LEADHUNT_TEST_PG_BIN || (process.platform==='win32' ? 'C:\\Program Files\\PostgreSQL\\17\\bin' : '/usr/lib/postgresql/17/bin');
   const exe = (name) => path.join(bin,name+(process.platform==='win32' ? '.exe':''));
   if (!fs.existsSync(exe('initdb'))) throw new Error('BLOCKED: PostgreSQL 17+ local binaries unavailable; real tests have NOT passed. Set LEADHUNT_TEST_PG_BIN.');
@@ -13,7 +22,7 @@ async function startLocalPostgres() {
   const run=(name,args)=>execFileSync(exe(name),args,{env,encoding:'utf8',windowsHide:true,stdio:name==='pg_ctl' ? 'ignore':['ignore','pipe','pipe'],timeout:120000});
   const major=Number(/PostgreSQL\)\s+(\d+)/.exec(run('postgres',['--version']))?.[1]);
   if (!Number.isInteger(major) || major<17) throw new Error('BLOCKED: PostgreSQL 17+ required.');
-  const root=fs.mkdtempSync(path.join(os.tmpdir(),'leadhunt-stage7-'));
+  const root=fs.mkdtempSync(path.join(parent,'leadhunt-stage7-'));
   const data=path.join(root,'data');
   const server=net.createServer();
   await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
@@ -22,8 +31,10 @@ async function startLocalPostgres() {
   let started=false;
   async function stop() {
     if (started) {run('pg_ctl',['-D',data,'-m','fast','-w','stop']);started=false;}
-    const resolved=path.resolve(root), parent=path.resolve(os.tmpdir());
+    const resolved=path.resolve(root);
     if (path.dirname(resolved)!==parent || !path.basename(resolved).startsWith('leadhunt-stage7-')) throw new Error('Unsafe disposable cluster cleanup path');
+    if (parentDirectory!==undefined) postgresParent(parentDirectory);
+    if (fs.existsSync(resolved) && fs.lstatSync(resolved).isSymbolicLink()) throw new Error('Unsafe disposable cluster cleanup link');
     fs.rmSync(resolved,{recursive:true,force:true});
   }
   try {
@@ -37,4 +48,4 @@ async function startLocalPostgres() {
     return {config:{host:'127.0.0.1',port,user:'stage7_test',database:'leadhunt_stage7_test',ssl:false},sqlFile,stop};
   } catch(error) {await stop(); throw new Error(`Disposable PostgreSQL initialization failed: ${error.message}`,{cause:error});}
 }
-module.exports={startLocalPostgres};
+module.exports={startLocalPostgres,postgresParent};

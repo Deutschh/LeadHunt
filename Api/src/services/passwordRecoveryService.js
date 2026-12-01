@@ -351,6 +351,18 @@ function createPasswordRecoveryService({
         if (revoked.rowCount !== activeRefreshTokens.rowCount) {
           throw new Error("AUTH_PASSWORD_REFRESH_REVOCATION_FAILED");
         }
+
+        // The consumed token keeps its terminal state. Any other open recovery
+        // credential belongs to the previous password state and loses authority.
+        await client.query(
+          `/* auth-password:invalidate-user-reset-tokens */
+           UPDATE public.password_reset_tokens
+           SET invalidated_at = clock_timestamp()
+           WHERE user_id = $1
+             AND consumed_at IS NULL
+             AND invalidated_at IS NULL`,
+          [user.id],
+        );
       }),
     );
   }

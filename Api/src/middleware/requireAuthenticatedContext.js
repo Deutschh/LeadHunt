@@ -70,6 +70,7 @@ function createRequireAuthenticatedContext({
       req.membership = context.membership;
       req.workspace = context.workspace;
       req.workspaceId = context.membership.workspaceId;
+      req.authSession = { id: claims.sid || null, authVersion: claims.ver };
       return next();
     } catch (error) {
       if (error instanceof AuthIdentityError) {

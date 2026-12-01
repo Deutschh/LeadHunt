@@ -95,6 +95,24 @@ async function assertInvalidCode(promise) {
   });
 }
 
+test('recadastro pendente revoga recovery/refresh e versão antigos atomicamente',async()=>{
+  for(const failOperation of [null,'invalidate-registration-reset-tokens']){
+    const fixture=createHarness();await fixture.service.register(registration());
+    const owner=fixture.db.state.users[0],version=owner.auth_version;
+    fixture.db.state.refreshTokens.push({user_id:owner.id,revoked_at:null},{user_id:99,revoked_at:null});
+    fixture.db.state.passwordResetTokens.push({user_id:owner.id,consumed_at:null,invalidated_at:null},{user_id:99,consumed_at:null,invalidated_at:null});
+    const oldHash=owner.password_hash;fixture.db.state.failOperation=failOperation;
+    const request=fixture.service.register(registration({password:'nova senha longa segura'}));
+    if(failOperation){
+      await assert.rejects(request);assert.equal(fixture.db.state.users[0].auth_version,version);assert.ok(fixture.db.state.users[0].password_hash===oldHash);
+      assert.equal(fixture.db.state.refreshTokens[0].revoked_at,null);assert.equal(fixture.db.state.passwordResetTokens[0].invalidated_at,null);
+    }else{
+      await request;assert.equal(owner.auth_version,version+1);assert.notEqual(fixture.db.state.refreshTokens[0].revoked_at,null);assert.notEqual(fixture.db.state.passwordResetTokens[0].invalidated_at,null);
+    }
+    assert.equal(fixture.db.state.refreshTokens[1].revoked_at,null);assert.equal(fixture.db.state.passwordResetTokens[1].invalidated_at,null);
+  }
+});
+
 test("register cria somente user e challenge, sem workspace", async () => {
   const harness = createHarness();
   await harness.service.register(registration());

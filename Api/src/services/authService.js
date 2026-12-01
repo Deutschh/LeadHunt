@@ -236,11 +236,18 @@ function createAuthService({
       if(!inserted) {
         const replaced=await client.query(`/* auth:replace-pending-registration */
           UPDATE users SET name=$2,password_hash=$3,terms_accepted_at=NOW(),terms_version=$4,
-          privacy_policy_accepted_at=NOW(),privacy_policy_version=$5,updated_at=NOW()
+          privacy_policy_accepted_at=NOW(),privacy_policy_version=$5,updated_at=NOW(),
+          auth_version=auth_version+1
           WHERE id=$1 AND email_verified_at IS NULL RETURNING id,email,email_verified_at,password_hash`,
           [user.id,name,passwordHash,termsVersion,privacyPolicyVersion]);
         if(replaced.rowCount!==1)throw new Error('AUTH_PENDING_REGISTRATION_CONFLICT');
         user=replaced.rows[0];
+        await client.query(`/* auth:revoke-registration-refresh-tokens */
+          UPDATE public.refresh_tokens SET revoked_at=clock_timestamp(),revocation_reason='password_change'
+          WHERE user_id=$1 AND revoked_at IS NULL`,[user.id]);
+        await client.query(`/* auth:invalidate-registration-reset-tokens */
+          UPDATE public.password_reset_tokens SET invalidated_at=clock_timestamp()
+          WHERE user_id=$1 AND consumed_at IS NULL AND invalidated_at IS NULL`,[user.id]);
       }
       // A new registration owns a new credential set. Invalidate before issuing
       // its challenge, even if delivery is currently limited. Cooldown queries

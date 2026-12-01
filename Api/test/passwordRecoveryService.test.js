@@ -300,6 +300,7 @@ test("reset válido é atômico, use-once e segue a ordem global de locks", asyn
     "update-password-and-version",
     "consume-reset-token",
     "revoke-user-refresh-tokens",
+    "invalidate-user-reset-tokens",
   ]);
 
   await expectInvalidReset(

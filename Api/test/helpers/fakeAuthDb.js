@@ -172,7 +172,19 @@ function createFakeAuthDb(initialState = {}) {
         const user=state.users.find(u=>u.id===params[0] && u.email_verified_at===null);
         if(!user)return result();
         Object.assign(user,{name:params[1],password_hash:params[2],terms_accepted_at:new Date(state.now),terms_version:params[3],privacy_policy_accepted_at:new Date(state.now),privacy_policy_version:params[4]});
+        user.auth_version += 1;
         return result([{...user}]);
+      }
+      case "revoke-registration-refresh-tokens": {
+        const affected=state.refreshTokens.filter(t=>t.user_id===params[0]&&t.revoked_at===null);
+        for(const token of affected){token.revoked_at=new Date(state.now);token.revocation_reason='password_change';}
+        return result(affected.map(t=>({id:t.id})));
+      }
+      case "invalidate-registration-reset-tokens":
+      case "invalidate-user-reset-tokens": {
+        const affected=state.passwordResetTokens.filter(t=>t.user_id===params[0]&&t.consumed_at===null&&t.invalidated_at===null);
+        for(const token of affected)token.invalidated_at=new Date(state.now);
+        return result(affected.map(t=>({id:t.id})));
       }
       case "invalidate-registration-challenges": {
         const affected=state.challenges.filter(c=>c.user_id===params[0] && c.consumed_at===null && c.invalidated_at===null);

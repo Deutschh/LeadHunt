@@ -202,9 +202,11 @@ test("refresh normal preserva sessionVersion, estado Admin e conclusão atual", 
       login: async () => undefined,
       logout: async () => undefined,
       me: async () => ({
-        user: { name: "Admin", email: "admin@example.com" },
-        membership: { role: "member" },
+        user: { id: "1", name: "Admin", email: "admin@example.com" },
+        membership: { userId: "1", workspaceId: "1", role: "member" },
+        session: { id: "s".repeat(43), authVersion: 0 },
         workspace: {
+          id: "1",
           name: "Conta suspensa",
           accountStatus: "suspended",
           isActive: false,
